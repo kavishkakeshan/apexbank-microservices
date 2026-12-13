@@ -43,13 +43,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 2. Java 17 + Maven cache
-      - name: Set up JDK 17
+      # 2. Java 21 + Maven cache
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
+          cache-dependency-path: '${{ matrix.service }}/pom.xml'
 
       # 3. Build + unit tests
       - name: Build and Run JUnit Tests
@@ -67,7 +68,7 @@ jobs:
           -Dsonar.token=${SONAR_TOKEN}
           -Dsonar.qualitygate.wait=true
 
-      # skip SonarQube analysis if SONAR_TOKEN is not set
+      # Skip SonarQube analysis if SONAR_TOKEN is not set
       - name: Sonar skipped notice
         if: env.SONAR_TOKEN == ''
         run: echo "::warning::SONAR_TOKEN is not set - SonarQube analysis was SKIPPED"
@@ -111,7 +112,7 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      # ✅ FIX 3: git SHA tag (traceability) + latest, both pushed to ECR. Only for main branch push, and AWS_ROLE_ARN must be set in GitHub secrets
+      # Push git SHA tag (traceability) + latest to ECR
       - name: Push Image to ECR
         if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.AWS_ROLE_ARN != ''
         env:
@@ -123,7 +124,7 @@ jobs:
           docker push $IMAGE:${{ github.sha }}
           docker push $IMAGE:latest
 
-      # ecs rolling deployment - only for main branch push, and AWS_ROLE_ARN must be set in GitHub secrets, and DEPLOY_TO_ECS must be true
+      # ECS rolling deployment
       - name: Rolling ECS Deployment
         if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.AWS_ROLE_ARN != '' && vars.DEPLOY_TO_ECS == 'true'
         run: |
