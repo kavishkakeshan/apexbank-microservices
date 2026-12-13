@@ -29,11 +29,19 @@
 	<properties>
 		<java.version>17</java.version>
 		<spring-cloud.version>2026.0.0</spring-cloud.version>
+		<guava.version>33.7.2-jre</guava.version>
 	</properties>
 	<dependencies>
 		<dependency>
 			<groupId>org.springframework.cloud</groupId>
 			<artifactId>spring-cloud-starter-netflix-eureka-server</artifactId>
+		</dependency>
+
+		<!-- Security Fix: Override vulnerable Guava 33.0.0-jre (CVE-2026-102554) -->
+		<dependency>
+			<groupId>com.google.guava</groupId>
+			<artifactId>guava</artifactId>
+			<version>${guava.version}</version>
 		</dependency>
 
 		<dependency>
