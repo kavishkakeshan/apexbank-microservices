@@ -1,0 +1,46 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: notification-service
+
+# Local testing without Docker/AWS
+aws:
+  region: ap-southeast-1
+  sqs:
+    enabled: false
+    queue-name: apexbank-notifications
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+---
+# Docker Compose Profile (LocalStack AWS SQS)
+spring:
+  config:
+    activate:
+      on-profile: docker
+
+aws:
+  region: ap-southeast-1
+  sqs:
+    enabled: true
+    endpoint: http://localstack:4566
+    queue-name: apexbank-notifications
+
+---
+# Real AWS ECS Fargate Production Profile (IAM Task Role)
+spring:
+  config:
+    activate:
+      on-profile: aws
+
+aws:
+  region: ap-southeast-1
+  sqs:
+    enabled: true
+    queue-name: apexbank-notifications

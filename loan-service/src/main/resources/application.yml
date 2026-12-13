@@ -1,0 +1,51 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: loan-service
+  datasource:
+    url: jdbc:h2:mem:loandb
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+services:
+  account-url: http://localhost:8081
+  payment-url: http://localhost:8082
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+---
+# Docker Compose Profile
+spring:
+  config:
+    activate:
+      on-profile: docker
+
+services:
+  account-url: http://account-service:8081
+  payment-url: http://payment-service:8082
+
+---
+# Real AWS ECS Fargate Production Profile
+spring:
+  config:
+    activate:
+      on-profile: aws
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+
+services:
+  account-url: ${ACCOUNT_SERVICE_URL}
+  payment-url: ${PAYMENT_SERVICE_URL}

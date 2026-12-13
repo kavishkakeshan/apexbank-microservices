@@ -1,0 +1,105 @@
+name: ApexBank DevSecOps CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  AWS_REGION: ap-southeast-1
+  ECS_CLUSTER: apexbank-prod-cluster
+
+jobs:
+  build-test-and-security-scan:
+    name: Build, SAST & Container Scan (${{ matrix.service }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - account-service
+          - payment-service
+          - loan-service
+          - notification-service
+
+    steps:
+      # 1. Checkout Source Code
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 2. Setup Java 17 & Maven Cache
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      # 3. Unit & Context Integration Tests
+      - name: Build and Run JUnit Tests
+        working-directory: ./${{ matrix.service }}
+        run: mvn clean verify
+
+      # 4. SAST (Static Application Security Testing) via SonarQube
+      - name: SonarQube Static Code & Security Analysis
+        if: env.SONAR_TOKEN != ''
+        working-directory: ./${{ matrix.service }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: >
+          mvn sonar:sonar
+          -Dsonar.projectKey=apexbank-${{ matrix.service }}
+          -Dsonar.host.url=${SONAR_HOST_URL}
+          -Dsonar.token=${SONAR_TOKEN}
+
+      # 5. Filesystem & Maven Dependency Vulnerability Scan (Trivy FS)
+      - name: Trivy Dependency & Misconfiguration Scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: './${{ matrix.service }}'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+
+      # 6. Build Production Docker Image
+      - name: Build Docker Image
+        run: |
+          docker build -t apexbank-${{ matrix.service }}:${{ github.sha }} ./${{ matrix.service }}
+
+      # 7. Container Image Vulnerability Scan (Trivy Image)
+      - name: Trivy Docker Image Security Gate
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: 'apexbank-${{ matrix.service }}:${{ github.sha }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL'
+
+      # 8. Push Verified Image to Amazon ECR & Deploy to ECS Fargate
+      - name: Configure AWS Credentials
+        if: github.ref == 'refs/heads/main' && env.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        if: github.ref == 'refs/heads/main' && env.AWS_ROLE_ARN != ''
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push Image to ECR and Trigger Rolling ECS Update
+        if: github.ref == 'refs/heads/main' && env.AWS_ROLE_ARN != ''
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker tag apexbank-${{ matrix.service }}:${{ github.sha }} $ECR_REGISTRY/apexbank-${{ matrix.service }}:latest
+          docker push $ECR_REGISTRY/apexbank-${{ matrix.service }}:latest
+          aws ecs update-service --cluster $ECS_CLUSTER --service ${{ matrix.service }} --force-new-deployment

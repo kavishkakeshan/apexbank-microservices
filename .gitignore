@@ -1,0 +1,18 @@
+# Maven build outputs
+**/target/
+*.jar
+*.war
+
+# IDE & OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Environment & Secret files (Never commit credentials)
+.env
+*.pem
+*.key
+terraform.tfstate*
+.terraform/

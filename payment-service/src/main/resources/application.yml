@@ -1,0 +1,71 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: payment-service
+  datasource:
+    url: jdbc:h2:mem:paymentdb
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+account:
+  service:
+    url: http://localhost:8081
+
+# Local testing without Docker/AWS (uses simulated SQS log)
+aws:
+  region: ap-southeast-1
+  sqs:
+    enabled: false
+    queue-name: apexbank-notifications
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+---
+# Docker Compose Profile (Uses LocalStack AWS SQS Emulator)
+spring:
+  config:
+    activate:
+      on-profile: docker
+
+account:
+  service:
+    url: http://account-service:8081
+
+aws:
+  region: ap-southeast-1
+  sqs:
+    enabled: true
+    endpoint: http://localstack:4566
+    queue-name: apexbank-notifications
+
+---
+# Real AWS ECS Fargate Production Profile (Uses IAM Task Role & Aurora DB)
+spring:
+  config:
+    activate:
+      on-profile: aws
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+
+account:
+  service:
+    url: ${ACCOUNT_SERVICE_URL}
+
+aws:
+  region: ap-southeast-1
+  sqs:
+    enabled: true
+    queue-name: apexbank-notifications

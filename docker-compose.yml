@@ -1,0 +1,71 @@
+services:
+  # AWS SQS Cloud Emulator
+  localstack:
+    image: localstack/localstack:3.8
+    container_name: apexbank-sqs
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=sqs
+      - DEFAULT_REGION=ap-southeast-1
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  account-service:
+    build: ./account-service
+    container_name: apexbank-account
+    ports:
+      - "8081:8081"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+
+  payment-service:
+    build: ./payment-service
+    container_name: apexbank-payment
+    ports:
+      - "8082:8082"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    depends_on:
+      localstack:
+        condition: service_healthy
+      account-service:
+        condition: service_started
+
+  loan-service:
+    build: ./loan-service
+    container_name: apexbank-loan
+    ports:
+      - "8083:8083"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    depends_on:
+      - account-service
+      - payment-service
+
+  notification-service:
+    build: ./notification-service
+    container_name: apexbank-notification
+    ports:
+      - "8084:8084"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    depends_on:
+      localstack:
+        condition: service_healthy
+    
+  api-gateway:
+    image: nginx:1.27-alpine
+    container_name: apexbank-gateway
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./api-gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - account-service
+      - payment-service
+      - loan-service
+      - notification-service
