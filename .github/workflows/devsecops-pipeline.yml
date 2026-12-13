@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  id-token: write
+  contents: read
+
 env:
   AWS_REGION: ap-southeast-1
   ECS_CLUSTER: apexbank-prod-cluster
@@ -14,24 +18,32 @@ jobs:
   build-test-and-security-scan:
     name: Build, SAST & Container Scan (${{ matrix.service }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
 
     strategy:
       fail-fast: false
       matrix:
         service:
+          - discovery-server
+          - api-gateway
           - account-service
           - payment-service
           - loan-service
           - notification-service
 
     steps:
-      # 1. Checkout Source Code
+      # 1. Checkout
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # 2. Setup Java 17 & Maven Cache
+      # 2. Java 17 + Maven cache
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -39,27 +51,30 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      # 3. Unit & Context Integration Tests
+      # 3. Build + unit tests
       - name: Build and Run JUnit Tests
         working-directory: ./${{ matrix.service }}
-        run: mvn clean verify
+        run: mvn -B clean verify
 
-      # 4. SAST (Static Application Security Testing) via SonarQube
+      # 4. SAST - SonarQube (quality gate fail stop build)
       - name: SonarQube Static Code & Security Analysis
         if: env.SONAR_TOKEN != ''
         working-directory: ./${{ matrix.service }}
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
         run: >
-          mvn sonar:sonar
+          mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
           -Dsonar.projectKey=apexbank-${{ matrix.service }}
           -Dsonar.host.url=${SONAR_HOST_URL}
           -Dsonar.token=${SONAR_TOKEN}
+          -Dsonar.qualitygate.wait=true
 
-      # 5. Filesystem & Maven Dependency Vulnerability Scan (Trivy FS)
+      # skip SonarQube analysis if SONAR_TOKEN is not set
+      - name: Sonar skipped notice
+        if: env.SONAR_TOKEN == ''
+        run: echo "::warning::SONAR_TOKEN is not set - SonarQube analysis was SKIPPED"
+
+      # 5. Trivy dependency & misconfiguration scan
       - name: Trivy Dependency & Misconfiguration Scan
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: 'fs'
           scan-ref: './${{ matrix.service }}'
@@ -67,40 +82,55 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
 
-      # 6. Build Production Docker Image
+      # 6. Docker build
       - name: Build Docker Image
         run: |
           docker build -t apexbank-${{ matrix.service }}:${{ github.sha }} ./${{ matrix.service }}
 
-      # 7. Container Image Vulnerability Scan (Trivy Image)
+      # 7. Trivy image scan
       - name: Trivy Docker Image Security Gate
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: 'apexbank-${{ matrix.service }}:${{ github.sha }}'
           format: 'table'
           exit-code: '1'
           ignore-unfixed: true
           vuln-type: 'os,library'
-          severity: 'CRITICAL'
+          severity: 'CRITICAL,HIGH'
 
-      # 8. Push Verified Image to Amazon ECR & Deploy to ECS Fargate
-      - name: Configure AWS Credentials
-        if: github.ref == 'refs/heads/main' && env.AWS_ROLE_ARN != ''
+      # 8. AWS login (OIDC) - main branch push only, and AWS_ROLE_ARN must be set in GitHub secrets
+      - name: Configure AWS Credentials (OIDC)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.AWS_ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Login to Amazon ECR
-        if: github.ref == 'refs/heads/main' && env.AWS_ROLE_ARN != ''
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.AWS_ROLE_ARN != ''
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Push Image to ECR and Trigger Rolling ECS Update
-        if: github.ref == 'refs/heads/main' && env.AWS_ROLE_ARN != ''
+      # ✅ FIX 3: git SHA tag (traceability) + latest, both pushed to ECR. Only for main branch push, and AWS_ROLE_ARN must be set in GitHub secrets
+      - name: Push Image to ECR
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.AWS_ROLE_ARN != ''
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
-          docker tag apexbank-${{ matrix.service }}:${{ github.sha }} $ECR_REGISTRY/apexbank-${{ matrix.service }}:latest
-          docker push $ECR_REGISTRY/apexbank-${{ matrix.service }}:latest
-          aws ecs update-service --cluster $ECS_CLUSTER --service ${{ matrix.service }} --force-new-deployment
+          IMAGE=$ECR_REGISTRY/apexbank-${{ matrix.service }}
+          docker tag apexbank-${{ matrix.service }}:${{ github.sha }} $IMAGE:${{ github.sha }}
+          docker tag apexbank-${{ matrix.service }}:${{ github.sha }} $IMAGE:latest
+          docker push $IMAGE:${{ github.sha }}
+          docker push $IMAGE:latest
+
+      # ecs rolling deployment - only for main branch push, and AWS_ROLE_ARN must be set in GitHub secrets, and DEPLOY_TO_ECS must be true
+      - name: Rolling ECS Deployment
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && env.AWS_ROLE_ARN != '' && vars.DEPLOY_TO_ECS == 'true'
+        run: |
+          aws ecs update-service \
+            --cluster $ECS_CLUSTER \
+            --service ${{ matrix.service }} \
+            --force-new-deployment
+          aws ecs wait services-stable \
+            --cluster $ECS_CLUSTER \
+            --services ${{ matrix.service }}

@@ -1,71 +1,75 @@
 services:
-  # AWS SQS Cloud Emulator
   localstack:
     image: localstack/localstack:3.8
     container_name: apexbank-sqs
     ports:
       - "4566:4566"
     environment:
-      - SERVICES=sqs
-      - DEFAULT_REGION=ap-southeast-1
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+      SERVICES: sqs
+      AWS_DEFAULT_REGION: ap-southeast-1
+
+  discovery-server:
+    build: ./discovery-server
+    container_name: apexbank-discovery
+    ports:
+      - "8761:8761"
+
+  api-gateway:
+    build: ./api-gateway
+    container_name: apexbank-gateway
+    ports:
+      - "8080:8080"
+    depends_on:
+      - discovery-server
+    environment:
+      EUREKA_URI: http://discovery-server:8761/eureka
 
   account-service:
     build: ./account-service
     container_name: apexbank-account
     ports:
       - "8081:8081"
+    depends_on:
+      - discovery-server
     environment:
-      - SPRING_PROFILES_ACTIVE=docker
+      SPRING_PROFILES_ACTIVE: docker
+      EUREKA_URI: http://discovery-server:8761/eureka
 
   payment-service:
     build: ./payment-service
     container_name: apexbank-payment
     ports:
       - "8082:8082"
-    environment:
-      - SPRING_PROFILES_ACTIVE=docker
     depends_on:
-      localstack:
-        condition: service_healthy
-      account-service:
-        condition: service_started
+      - discovery-server
+      - account-service
+      - localstack
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      EUREKA_URI: http://discovery-server:8761/eureka
+      SQS_QUEUE_URL: http://localstack:4566/000000000000/apexbank-notifications
 
   loan-service:
     build: ./loan-service
     container_name: apexbank-loan
     ports:
       - "8083:8083"
-    environment:
-      - SPRING_PROFILES_ACTIVE=docker
     depends_on:
-      - account-service
+      - discovery-server
       - payment-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      EUREKA_URI: http://discovery-server:8761/eureka
 
   notification-service:
     build: ./notification-service
     container_name: apexbank-notification
     ports:
       - "8084:8084"
+    depends_on:
+      - discovery-server
+      - localstack
     environment:
-      - SPRING_PROFILES_ACTIVE=docker
-    depends_on:
-      localstack:
-        condition: service_healthy
-    
-  api-gateway:
-    image: nginx:1.27-alpine
-    container_name: apexbank-gateway
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./api-gateway/nginx.conf:/etc/nginx/nginx.conf:ro
-    depends_on:
-      - account-service
-      - payment-service
-      - loan-service
-      - notification-service
+      SPRING_PROFILES_ACTIVE: docker
+      EUREKA_URI: http://discovery-server:8761/eureka
+      SQS_QUEUE_URL: http://localstack:4566/000000000000/apexbank-notifications
