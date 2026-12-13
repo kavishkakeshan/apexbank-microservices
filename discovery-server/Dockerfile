@@ -1,15 +1,19 @@
+# Stage 1: Build JAR using Maven
 FROM maven:3.9.9-eclipse-temurin-17-alpine AS build
 WORKDIR /app
 COPY pom.xml .
-RUN mvn dependency:go-offline -B
+RUN mvn dependency:go-offline
 COPY src ./src
 RUN mvn clean package -DskipTests
 
+# Stage 2: Lightweight & Secure Runtime (Non-Root User)
 FROM eclipse-temurin:17-jre-alpine
 WORKDIR /app
+
 RUN addgroup -S apexgroup && adduser -S apexuser -G apexgroup
-COPY --from=build /app/target/*.jar app.jar
-RUN chown -R apexuser:apexgroup /app
+
+COPY --from=build --chown=apexuser:apexgroup /app/target/*.jar app.jar
+
 USER apexuser
-EXPOSE 8761
+
 ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]

@@ -6,11 +6,14 @@ RUN mvn dependency:go-offline
 COPY src ./src
 RUN mvn clean package -DskipTests
 
-# Stage 2: Lightweight & Secure Runtime (Non-Root User for Trivy Security Scan)
+# Stage 2: Lightweight & Secure Runtime (Non-Root User)
 FROM eclipse-temurin:17-jre-alpine
 WORKDIR /app
+
 RUN addgroup -S apexgroup && adduser -S apexuser -G apexgroup
+
+COPY --from=build --chown=apexuser:apexgroup /app/target/*.jar app.jar
+
 USER apexuser
 
-COPY --from=build /app/target/*.jar app.jar
 ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]
