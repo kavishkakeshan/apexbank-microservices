@@ -75,7 +75,7 @@ jobs:
 
       # 5. Trivy dependency & misconfiguration scan
       - name: Trivy Dependency & Misconfiguration Scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           scan-type: 'fs'
           scan-ref: './${{ matrix.service }}'
@@ -90,7 +90,7 @@ jobs:
 
       # 7. Trivy image scan
       - name: Trivy Docker Image Security Gate
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: 'apexbank-${{ matrix.service }}:${{ github.sha }}'
           format: 'table'
