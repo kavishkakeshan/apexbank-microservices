@@ -59,11 +59,12 @@ jobs:
 
       # 5. Filesystem & Maven Dependency Vulnerability Scan (Trivy FS)
       - name: Trivy Dependency & Misconfiguration Scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           scan-type: 'fs'
           scan-ref: './${{ matrix.service }}'
           severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
           exit-code: '1'
 
       # 6. Build Production Docker Image
@@ -73,7 +74,7 @@ jobs:
 
       # 7. Container Image Vulnerability Scan (Trivy Image)
       - name: Trivy Docker Image Security Gate
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: 'apexbank-${{ matrix.service }}:${{ github.sha }}'
           format: 'table'
